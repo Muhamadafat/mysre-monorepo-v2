@@ -29,7 +29,7 @@ async function loadAllowedArticle(articleId: string, userId: string) {
         OR: [{ userId }, { collaborators: { some: { userId } } }],
       },
     })) > 0;
-  if (!allowed) return { error: "Forbidden", status: 403 } as const;
+  if (!allowed) return { error: "Anda bukan pemilik atau kolaborator proyek ini, jadi tidak bisa mengubah Referensi Pustaka. Minta pemilik proyek mengundang Anda sebagai kolaborator.", status: 403 } as const;
   return { article } as const;
 }
 

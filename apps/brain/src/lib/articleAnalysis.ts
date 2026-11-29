@@ -1,4 +1,4 @@
-import { prisma, upsertGraphNode, createGraphEdge } from "@sre-monorepo/lib/server";
+import { prisma, upsertGraphNode, createGraphEdge, arcadeCommand } from "@sre-monorepo/lib/server";
 
 /**
  * AI analysis of an uploaded PDF article, shared by POST /api/upload and
@@ -98,7 +98,37 @@ export async function createBasicArticleNode(article: ArticleForAnalysis & { abs
     },
   });
   await upsertGraphNode(node); // ArcadeDB mirror; never throws
+  await removeDuplicateBasicNodes(article.id);
   return node;
+}
+
+/**
+ * Keeps one node per article: the AI-analysed one if there is one, else the
+ * oldest id. Extra basic nodes (no AI goal/method) — e.g. one the writer's
+ * /api/nodes added while this analysis ran — are removed. Never throws.
+ */
+async function removeDuplicateBasicNodes(articleId: string) {
+  try {
+    const nodes = await prisma.node.findMany({
+      where: { articleId },
+      select: { id: true, att_goal: true, att_method: true },
+      orderBy: { id: "asc" },
+    });
+    if (nodes.length <= 1) return;
+    const keep = nodes.find((n) => n.att_goal || n.att_method) ?? nodes[0];
+    const extra = nodes.filter((n) => n.id !== keep.id && !n.att_goal && !n.att_method).map((n) => n.id);
+    if (!extra.length) return;
+    await prisma.node.deleteMany({ where: { id: { in: extra } } });
+    for (const id of extra) {
+      try {
+        await arcadeCommand("DELETE FROM Node WHERE id = :id", { id });
+      } catch (err) {
+        console.error("[articleAnalysis] removing duplicate node from ArcadeDB failed:", err);
+      }
+    }
+  } catch (err) {
+    console.error("[articleAnalysis] removing duplicate basic nodes failed:", err);
+  }
 }
 
 export async function analyzeArticle(opts: {
@@ -156,6 +186,7 @@ export async function analyzeArticle(opts: {
     ? await prisma.node.update({ where: { id: existing.id }, data: nodeData })
     : await prisma.node.create({ data: { ...nodeData, articleId: article.id } });
   await upsertGraphNode(parentNode); // ArcadeDB mirror; never throws
+  await removeDuplicateBasicNodes(article.id);
 
   // 3. Edges to the other articles of the session (best-effort).
   const createdEdges: any[] = [];

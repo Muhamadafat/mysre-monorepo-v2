@@ -37,7 +37,7 @@ async function referenceSessionFor(projectId: string, userId: string) {
     select: { id: true, title: true, userId: true, brainstormingSessionId: true },
   });
   if (writer) {
-    if (!(await canAccessWriterSession(writer.id, userId))) return { error: "Forbidden", status: 403 } as const;
+    if (!(await canAccessWriterSession(writer.id, userId))) return { error: "Anda bukan pemilik atau kolaborator proyek ini, jadi tidak bisa mengubah Referensi Pustaka. Minta pemilik proyek mengundang Anda sebagai kolaborator.", status: 403 } as const;
     if (writer.brainstormingSessionId) return { sessionId: writer.brainstormingSessionId } as const;
     const created = await prisma.brainstormingSession.create({
       data: { title: writer.title || "Referensi", description: "Dibuat dari unggahan referensi di writer", userId: writer.userId },
@@ -53,7 +53,7 @@ async function referenceSessionFor(projectId: string, userId: string) {
   const allowed =
     brainstorm.userId === userId ||
     (await prisma.writerSession.count({ where: { brainstormingSessionId: brainstorm.id, collaborators: { some: { userId } } } })) > 0;
-  if (!allowed) return { error: "Forbidden", status: 403 } as const;
+  if (!allowed) return { error: "Anda bukan pemilik atau kolaborator proyek ini, jadi tidak bisa mengubah Referensi Pustaka. Minta pemilik proyek mengundang Anda sebagai kolaborator.", status: 403 } as const;
   return { sessionId: brainstorm.id } as const;
 }
 
