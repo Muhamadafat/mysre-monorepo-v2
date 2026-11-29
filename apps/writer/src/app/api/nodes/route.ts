@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, getServerSession, upsertGraphNode } from "@sre-monorepo/lib/server";
+import { prisma, getServerSession, upsertGraphNode, arcadeCommand } from "@sre-monorepo/lib/server";
 import { canAccessWriterSession } from "@/lib/writerSessionAccess";
 
 /**
@@ -121,7 +121,9 @@ export async function GET(req: NextRequest) {
 async function addBasicNodesForBareArticles(sessionId: string) {
   try {
     const bare = await prisma.article.findMany({
-      where: { sessionId, nodes: { none: {} } },
+      // Older than 3 minutes: a fresh upload may still be in its AI analysis,
+      // which creates the node itself.
+      where: { sessionId, nodes: { none: {} }, createdAt: { lt: new Date(Date.now() - 3 * 60_000) } },
       select: { id: true, title: true, abstract: true, filePath: true },
       take: 50,
     });
@@ -139,8 +141,36 @@ async function addBasicNodesForBareArticles(sessionId: string) {
         },
       });
       await upsertGraphNode(node); // ArcadeDB mirror; never throws
+      await removeDuplicateBasicNodes(article.id);
     }
   } catch (err) {
     console.error("[nodes] adding basic nodes for bare articles failed:", err);
+  }
+}
+
+/**
+ * Two requests at the same moment (two collaborators opening the project)
+ * can both add a basic node for the same article. Keeps one node per
+ * article: the AI-analysed one if there is one, else the oldest id; extra
+ * basic nodes (no AI goal/method) are removed. Same rule in brain's
+ * lib/articleAnalysis.ts.
+ */
+async function removeDuplicateBasicNodes(articleId: string) {
+  const nodes = await prisma.node.findMany({
+    where: { articleId },
+    select: { id: true, att_goal: true, att_method: true },
+    orderBy: { id: "asc" },
+  });
+  if (nodes.length <= 1) return;
+  const keep = nodes.find((n) => n.att_goal || n.att_method) ?? nodes[0];
+  const extra = nodes.filter((n) => n.id !== keep.id && !n.att_goal && !n.att_method).map((n) => n.id);
+  if (!extra.length) return;
+  await prisma.node.deleteMany({ where: { id: { in: extra } } });
+  for (const id of extra) {
+    try {
+      await arcadeCommand("DELETE FROM Node WHERE id = :id", { id });
+    } catch (err) {
+      console.error("[nodes] removing duplicate node from ArcadeDB failed:", err);
+    }
   }
 }

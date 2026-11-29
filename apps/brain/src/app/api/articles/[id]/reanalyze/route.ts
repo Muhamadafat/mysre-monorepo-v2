@@ -37,7 +37,7 @@ export async function POST(_request: Request, { params }: Params) {
           OR: [{ userId }, { collaborators: { some: { userId } } }],
         },
       })) > 0);
-  if (!allowed) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (!allowed) return NextResponse.json({ error: "Anda bukan pemilik atau kolaborator proyek ini, jadi tidak bisa mengubah Referensi Pustaka. Minta pemilik proyek mengundang Anda sebagai kolaborator." }, { status: 403 });
 
   if (!/\.pdf($|\?)/i.test(article.filePath)) {
     return NextResponse.json({ error: "Artikel ini tidak punya PDF untuk dianalisis." }, { status: 400 });
