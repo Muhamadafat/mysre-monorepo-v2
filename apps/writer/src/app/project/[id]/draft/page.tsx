@@ -162,6 +162,9 @@ interface Article {
     title: string,
     att_background: string,
     att_url: string,
+    /** AI-extracted goal/method — empty when the PDF wasn't analysed yet. */
+    att_goal?: string | null,
+    att_method?: string | null,
     /** Source article of this node (from /api/nodes) — real author/year/DOI. */
     article?: {
       id: string,
@@ -177,6 +180,10 @@ interface Article {
 
 /** True for a reference saved from details only (e.g. RIS without a PDF). */
 const lacksPdf = (item: Article) => Boolean(item.article) && !/\.pdf($|\?)/i.test(item.article?.filePath ?? '');
+
+/** True for a PDF reference whose AI analysis failed at upload (only a basic node). */
+const needsAiAnalysis = (item: Article) =>
+  Boolean(item.article) && !lacksPdf(item) && !item.att_goal && !item.att_method;
 
 
 /** One reference change announced to collaborators through the shared doc. */
@@ -792,6 +799,26 @@ export default function Home() {
   const openEditRef = (item: Article | null, confirmDelete = false) => {
     setEditRefConfirmDelete(confirmDelete);
     setEditRefOf(item);
+  };
+  // "Analisis AI" on a PDF reference whose analysis failed at upload.
+  const [analyzingArticleId, setAnalyzingArticleId] = useState<string | null>(null);
+  const reanalyzeReference = async (item: Article) => {
+    const articleId = item.article?.id;
+    if (!articleId || analyzingArticleId) return;
+    setAnalyzingArticleId(articleId);
+    notifications.show({ id: `reanalyze-${articleId}`, title: 'Analisis AI', message: `Menganalisis "${item.title}"… (bisa sampai 1 menit)`, loading: true, autoClose: false, withCloseButton: false });
+    try {
+      const res = await fetch(`/api/references/${encodeURIComponent(articleId)}/reanalyze`, { method: 'POST' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `Analisis gagal (${res.status}).`);
+      await getArticle();
+      broadcastRefChange({ kind: 'edit', articleId, title: item.title }); // others re-fetch silently
+      notifications.update({ id: `reanalyze-${articleId}`, title: 'Analisis AI selesai', message: `Ringkasan "${item.title}" sudah dibuat.`, color: 'green', loading: false, autoClose: 5000, withCloseButton: true });
+    } catch (err) {
+      notifications.update({ id: `reanalyze-${articleId}`, title: 'Analisis AI gagal', message: err instanceof Error ? err.message : 'Analisis gagal.', color: 'red', loading: false, autoClose: 10000, withCloseButton: true });
+    } finally {
+      setAnalyzingArticleId(null);
+    }
   };
 
   /** Corrected details of an article → its Daftar Pustaka entries. Only the
@@ -5989,6 +6016,24 @@ Ringkasan dari pembahasan ${draftTitle.toLowerCase()} beserta rekomendasi untuk 
                                             Lampirkan PDF
                                           </Button>
                                         )}
+                                        {needsAiAnalysis(item) && (
+                                          <Button
+                                            variant="subtle"
+                                            color="violet"
+                                            size="compact-sm"
+                                            leftSection={<IconSparkles size={14} />}
+                                            style={{ padding: 0, height: "auto" }}
+                                            loading={analyzingArticleId === item.article?.id}
+                                            disabled={!!analyzingArticleId && analyzingArticleId !== item.article?.id}
+                                            title="Ringkasan AI belum dibuat untuk PDF ini — klik untuk menganalisis ulang"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              void reanalyzeReference(item);
+                                            }}
+                                          >
+                                            Analisis AI
+                                          </Button>
+                                        )}
                                         {item.article && (
                                           <Button
                                             variant="subtle"
@@ -7646,6 +7691,24 @@ ${topic} merupakan skill yang sangat valuable dalam dunia teknologi modern. Deng
                                         }}
                                       >
                                         Lampirkan PDF
+                                      </Button>
+                                    )}
+                                    {needsAiAnalysis(item) && (
+                                      <Button
+                                        variant="subtle"
+                                        color="violet"
+                                        size="compact-sm"
+                                        leftSection={<IconSparkles size={14} />}
+                                        style={{ padding: 0, height: "auto" }}
+                                        loading={analyzingArticleId === item.article?.id}
+                                        disabled={!!analyzingArticleId && analyzingArticleId !== item.article?.id}
+                                        title="Ringkasan AI belum dibuat untuk PDF ini — klik untuk menganalisis ulang"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void reanalyzeReference(item);
+                                        }}
+                                      >
+                                        Analisis AI
                                       </Button>
                                     )}
                                     {item.article && (

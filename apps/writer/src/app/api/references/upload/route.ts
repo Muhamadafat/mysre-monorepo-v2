@@ -149,7 +149,9 @@ export async function POST(request: Request) {
     article: body.article ? { id: body.article.id, title: body.article.title } : null,
     nodeCreated: Boolean(body.parentNode),
     edges: Array.isArray(body.edges) ? body.edges.length : 0,
-    warning: body.degraded ? "Artikel tersimpan, tapi analisis AI sedang tidak tersedia jadi belum muncul di daftar referensi." : null,
+    warning: body.degraded
+      ? `Artikel tersimpan dan sudah ada di daftar referensi, tapi ${body.reason || "analisis AI gagal"}, jadi ringkasan AI belum dibuat. Coba tombol "Analisis AI" pada referensinya.`
+      : null,
   });
 }
 

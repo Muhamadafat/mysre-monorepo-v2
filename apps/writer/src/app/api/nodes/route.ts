@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, getServerSession } from "@sre-monorepo/lib/server";
+import { prisma, getServerSession, upsertGraphNode } from "@sre-monorepo/lib/server";
 import { canAccessWriterSession } from "@/lib/writerSessionAccess";
 
 /**
@@ -71,6 +71,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json([]);
     }
 
+    await addBasicNodesForBareArticles(brainstormingSessionId);
+
     const nodes = await prisma.node.findMany({
       where: {
         // Every article in the project's brainstorming session, whoever
@@ -106,5 +108,39 @@ export async function GET(req: NextRequest) {
       { error: "Failed to fetch nodes", details: error.message },
       { status: 500 }
     );
+  }
+}
+
+/**
+ * Articles of the session that have no node at all — uploads whose AI
+ * analysis failed before brain created a basic node for them (e.g. PDFs
+ * whose text had NUL characters, 2026-11-25) — get a basic "article" node,
+ * so they show in "Referensi Pustaka" and can be re-analysed with
+ * "Analisis AI". Never fails the request.
+ */
+async function addBasicNodesForBareArticles(sessionId: string) {
+  try {
+    const bare = await prisma.article.findMany({
+      where: { sessionId, nodes: { none: {} } },
+      select: { id: true, title: true, abstract: true, filePath: true },
+      take: 50,
+    });
+    for (const article of bare) {
+      const title = article.title || "Artikel";
+      const node = await prisma.node.create({
+        data: {
+          label: title.length > 80 ? `${title.slice(0, 77)}...` : title,
+          title,
+          type: "article",
+          content: article.abstract || title,
+          att_background: article.abstract || null,
+          att_url: article.filePath || null,
+          articleId: article.id,
+        },
+      });
+      await upsertGraphNode(node); // ArcadeDB mirror; never throws
+    }
+  } catch (err) {
+    console.error("[nodes] adding basic nodes for bare articles failed:", err);
   }
 }
